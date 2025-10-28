@@ -101,22 +101,171 @@ def _validate_and_normalize_products(products: List[Dict]) -> List[Dict]:
 
 def extract_products_from_analysis(analysis_text: str) -> List[Dict]:
     """
-    Extrae productos y precios del texto de análisis para validación cruzada.
-    Mejorado para extraer información más precisa del formato estructurado.
+    Función principal mejorada que utiliza múltiples estrategias de extracción.
+    Primero intenta extracción estructurada, luego marcas populares, y finalmente método de respaldo.
+    """
+    try:
+        print("🔄 Iniciando extracción mejorada de productos...")
+        
+        # Paso 1: Intentar extracción estructurada
+        products = extract_structured_products(analysis_text)
+        if products:
+            print(f"✅ Extraídos {len(products)} productos estructurados")
+            return _validate_and_normalize_products(products)
+        
+        # Paso 2: Buscar marcas populares
+        products = extract_popular_brands_from_text(analysis_text)
+        if products:
+            print(f"✅ Extraídas {len(products)} marcas populares")
+            return _validate_and_normalize_products(products)
+        
+        # Paso 3: Método de respaldo general
+        products = extract_products_fallback(analysis_text)
+        if products:
+            print(f"✅ Extraídos {len(products)} productos con método de respaldo")
+            return _validate_and_normalize_products(products)
+        
+        print("⚠️ No se pudieron extraer productos con ningún método")
+        return []
+        
+    except Exception as e:
+        print(f"❌ Error en extracción de productos: {e}")
+        return []
+
+
+def extract_popular_brands_from_text(analysis_text: str) -> List[Dict]:
+    """
+    Extrae marcas populares y productos comunes del texto de análisis.
     """
     products = []
     
+    # Diccionario de marcas populares con sus categorías
+    popular_brands = {
+        # Lácteos y quesos
+        'philadelphia': {'category': 'Lácteos', 'type': 'Queso crema'},
+        'lala': {'category': 'Lácteos', 'type': 'Leche'},
+        'alpura': {'category': 'Lácteos', 'type': 'Leche'},
+        'santa clara': {'category': 'Lácteos', 'type': 'Leche'},
+        'oaxaca': {'category': 'Lácteos', 'type': 'Queso'},
+        'panela': {'category': 'Lácteos', 'type': 'Queso'},
+        'manchego': {'category': 'Lácteos', 'type': 'Queso'},
+        
+        # Bebidas
+        'coca cola': {'category': 'Bebidas', 'type': 'Refresco'},
+        'coca-cola': {'category': 'Bebidas', 'type': 'Refresco'},
+        'pepsi': {'category': 'Bebidas', 'type': 'Refresco'},
+        'sprite': {'category': 'Bebidas', 'type': 'Refresco'},
+        'fanta': {'category': 'Bebidas', 'type': 'Refresco'},
+        
+        # Panadería
+        'bimbo': {'category': 'Panadería', 'type': 'Pan'},
+        'wonder': {'category': 'Panadería', 'type': 'Pan'},
+        'marinela': {'category': 'Panadería', 'type': 'Pastelito'},
+        
+        # Botanas
+        'sabritas': {'category': 'Botanas', 'type': 'Papas'},
+        'doritos': {'category': 'Botanas', 'type': 'Tortillas'},
+        'cheetos': {'category': 'Botanas', 'type': 'Botana'},
+        
+        # Cereales
+        'kelloggs': {'category': 'Cereales', 'type': 'Cereal'},
+        'nestle': {'category': 'Cereales', 'type': 'Cereal'},
+        
+        # Limpieza
+        'ariel': {'category': 'Limpieza', 'type': 'Detergente'},
+        'ace': {'category': 'Limpieza', 'type': 'Blanqueador'},
+        'fabuloso': {'category': 'Limpieza', 'type': 'Limpiador'},
+    }
+    
+    text_lower = analysis_text.lower()
+    
+    # Buscar cada marca en el texto
+    for brand, info in popular_brands.items():
+        if brand in text_lower:
+            # Buscar contexto alrededor de la marca
+            brand_pattern = re.compile(rf'([^\n]*{re.escape(brand)}[^\n]*)', re.IGNORECASE)
+            matches = brand_pattern.findall(analysis_text)
+            
+            for match in matches:
+                # Buscar precio en la misma línea o líneas cercanas
+                price = None
+                price_match = re.search(r'\$\s*(\d+(?:\.\d{2})?)', match)
+                if price_match:
+                    try:
+                        price = float(price_match.group(1))
+                    except ValueError:
+                        pass
+                
+                product = {
+                    'id': f'brand_{brand.replace(" ", "_")}',
+                    'name': brand.title(),
+                    'brand': brand.title(),
+                    'category': info['category'],
+                    'type': info['type'],
+                    'price': price,
+                    'text': match.strip(),
+                    'confidence': 'Media'
+                }
+                
+                products.append(product)
+                print(f"🏷️ Marca popular detectada: {brand.title()} - ${price if price else 'N/A'}")
+    
+    return products
+
+
+def extract_products_from_analysis_enhanced(analysis_text: str) -> List[Dict]:
+    """
+    Versión mejorada que primero intenta extraer productos estructurados,
+    luego busca marcas populares, y finalmente usa el método de respaldo.
+    """
     try:
-        # Buscar secciones de productos estructuradas
+        print("🔄 Iniciando extracción mejorada de productos...")
+        
+        # Paso 1: Intentar extracción estructurada
+        products = extract_structured_products(analysis_text)
+        if products:
+            print(f"✅ Extraídos {len(products)} productos estructurados")
+            return products
+        
+        # Paso 2: Buscar marcas populares
+        products = extract_popular_brands_from_text(analysis_text)
+        if products:
+            print(f"✅ Extraídas {len(products)} marcas populares")
+            return products
+        
+        # Paso 3: Método de respaldo general
+        products = extract_products_fallback(analysis_text)
+        if products:
+            print(f"✅ Extraídos {len(products)} productos con método de respaldo")
+            return products
+        
+        print("⚠️ No se pudieron extraer productos con ningún método")
+        return []
+        
+    except Exception as e:
+        print(f"❌ Error en extracción mejorada: {e}")
+        return []
+
+
+def extract_products_from_analysis_original(analysis_text: str) -> List[Dict]:
+    """
+    Función original de extracción de productos (mantenida como respaldo)
+    """
+    try:
+        print("🔄 Extrayendo productos del análisis...")
+        
+        products = []
+    
+        # Buscar secciones de productos con formato estructurado
         product_sections = re.findall(
-            r'PRODUCTO\s+\d+:(.*?)(?=PRODUCTO\s+\d+:|ETIQUETAS DE PRECIOS|RESUMEN:|$)', 
+            r'(?:PRODUCTO|ITEM)\s*\d*:?\s*(.*?)(?=(?:PRODUCTO|ITEM)\s*\d*:|$)', 
             analysis_text, 
             re.DOTALL | re.IGNORECASE
         )
         
         for i, section in enumerate(product_sections):
             product_info = {
-                'id': f'product_{i+1}',
+                'id': f'product_{i}',
                 'text': section.strip(),
                 'brand': None,
                 'name': None,
@@ -129,15 +278,17 @@ def extract_products_from_analysis(analysis_text: str) -> List[Dict]:
                 'location': None
             }
             
-            # Extraer información estructurada
+            # Procesar líneas de la sección
             lines = section.strip().split('\n')
             for line in lines:
                 line = line.strip()
+                if not line:
+                    continue
                 
                 # Extraer marca
                 if line.startswith('- MARCA:'):
                     brand = re.sub(r'^- MARCA:\s*', '', line, flags=re.IGNORECASE).strip()
-                    if brand and brand != '[Marca exacta como aparece]':
+                    if brand and brand != '[Marca del producto]':
                         product_info['brand'] = brand
                 
                 # Extraer nombre
@@ -177,22 +328,26 @@ def extract_products_from_analysis(analysis_text: str) -> List[Dict]:
                     confidence = re.sub(r'^- CONFIANZA:\s*', '', line, flags=re.IGNORECASE).strip()
                     if confidence and confidence != '[Alta/Media/Baja]':
                         product_info['confidence'] = confidence
-            
-            # Solo agregar si tiene información útil (marca o precio mínimo)
+                
+            # Solo agregar productos que tengan al menos marca o precio
             if product_info['brand'] or product_info['price']:
                 products.append(product_info)
         
-        # Si no encontramos productos estructurados, usar método de respaldo
+        # Si no se encontraron productos estructurados, usar método de respaldo
         if not products:
+            print("ℹ️ No se encontraron productos estructurados, usando método de respaldo...")
             products = extract_products_fallback(analysis_text)
         
+        # Validar y normalizar productos
         products = _validate_and_normalize_products(products)
+        
         print(f"✅ Extraídos {len(products)} productos del análisis estructurado")
         return products
         
     except Exception as e:
-        print(f"❌ Error extrayendo productos: {e}")
+        print(f"❌ Error en extracción original: {e}")
         return []
+
 
 def extract_products_fallback(analysis_text: str) -> List[Dict]:
     """
@@ -285,11 +440,7 @@ def extract_products_fallback(analysis_text: str) -> List[Dict]:
     except Exception as e:
         print(f"❌ Error en extracción de respaldo: {e}")
         return []
-        return products
-        
-    except Exception as e:
-        print(f"❌ Error extrayendo productos del análisis: {e}")
-        return []
+
 
 def extract_structured_products(analysis_text: str) -> List[Dict]:
     """

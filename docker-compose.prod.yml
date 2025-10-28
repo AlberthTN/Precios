@@ -1,13 +1,13 @@
 services:
   price-analyzer:
-    image: alberth121484/precios-py:01.00.001
+    image: alberth121484/precios-py:01.00.003
     container_name: price-analyzer
     restart: unless-stopped
     stop_grace_period: 30s
     expose:
       - "3000"
     ports:
-      - "3016:3000"
+      - "3005:3000"
     networks:
       - tiendasneto
     environment:

@@ -1,0 +1,23 @@
+{
+  "type": "event_callback",
+  "token": "xoxb-test-token",
+  "team_id": "T1234567890",
+  "api_app_id": "A1234567890",
+  "event": {
+    "type": "message",
+    "channel": "C1234567890",
+    "user": "U1234567890",
+    "text": "Hola, aqui tienes una imagen de productos",
+    "ts": "1698067200.123456",
+    "files": [
+      {
+        "id": "F1234567890",
+        "name": "productos.jpg",
+        "mimetype": "image/jpeg",
+        "url_private": "https://files.slack.com/files-pri/T1234567890-F1234567890/productos.jpg"
+      }
+    ]
+  },
+  "event_id": "Ev1234567890ABCDEF",
+  "event_time": 1698067200
+}

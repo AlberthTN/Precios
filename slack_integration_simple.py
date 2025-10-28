@@ -7,6 +7,8 @@ import concurrent.futures
 import uuid
 import threading
 import re
+import traceback
+from datetime import datetime
 from flask import Flask, request, jsonify
 from slack_sdk import WebClient
 from slack_sdk.signature import SignatureVerifier
@@ -27,6 +29,12 @@ from enhanced_search_engine import EnhancedSearchEngine
 from price_comparison_formatter import create_price_comparison
 # Prompts centralizados: edita `prompts.py` para ajustar formato y texto
 from prompts import build_unified_vision_prompt, build_unified_consolidation_prompt
+# Importar nueva funcionalidad de tabla PNG
+from table_response_generator import TableResponseGenerator, send_analysis_as_table
+# Importar endpoint de diagnóstico
+from diagnostic_endpoint import create_diagnostic_endpoint
+# Importar sistema de monitoreo en tiempo real
+from monitoring_dashboard import create_monitoring_endpoints, get_monitor
 
 # Cargar variables de entorno
 load_dotenv()
@@ -85,6 +93,10 @@ except Exception as e:
 slack_client = WebClient(token=SLACK_BOT_TOKEN)
 signature_verifier = SignatureVerifier(SLACK_SIGNING_SECRET)
 
+# Inicializar generador de tablas PNG
+table_generator = TableResponseGenerator(slack_client)
+print("✅ Generador de tablas PNG inicializado")
+
 # Inicializar detector de etiquetas de precios
 price_label_detector = PriceLabelDetector()
 print("✅ Detector de etiquetas de precios inicializado")
@@ -128,8 +140,20 @@ def _redact_text(text, limit=120):
 
 def _is_allowed_slack_url(url: str) -> bool:
     try:
+        # Permitir imágenes base64 (data URLs)
+        if url.startswith('data:image'):
+            return True
+        
+        # Permitir URLs de Slack
         p = urlparse(url)
-        return p.scheme == "https" and (p.netloc == "files.slack.com" or p.netloc.endswith(".slack.com"))
+        if p.scheme == "https" and (p.netloc == "files.slack.com" or p.netloc.endswith(".slack.com")):
+            return True
+            
+        # Para desarrollo/testing, permitir URLs locales y de prueba
+        if p.netloc in ["localhost", "127.0.0.1", "via.placeholder.com"]:
+            return True
+            
+        return False
     except Exception:
         return False
 
@@ -512,13 +536,16 @@ async def analyze_with_mistral_ocr(image_url, store_name):
                     final_text = "\n".join(lines)
                     if search_formatted:
                         final_text = f"{final_text}\n\n{search_formatted}"
-                    return final_text
+                        # Si hay search_results del OCR fallback, incluirlos
+                        return {"text": final_text, "search_results": search_results if 'search_results' in locals() else {}}
+                    else:
+                        return {"text": final_text, "search_results": {}}
                 else:
                     print("❌ OCR fallback no encontró etiquetas")
-                    return "❌ No se detectaron etiquetas de precios en la imagen."
+                    return {"text": "❌ No se detectaron etiquetas de precios en la imagen.", "search_results": {}}
             except Exception as e:
                 print(f"❌ Error en OCR fallback: {e}")
-                return "❌ Error en análisis OCR de emergencia."
+                return {"text": "❌ Error en análisis OCR de emergencia.", "search_results": {}}
 
         # Si tenemos al menos un análisis válido, proceder con la consolidación
         if valid_results > 0:
@@ -573,21 +600,36 @@ async def analyze_with_mistral_ocr(image_url, store_name):
                         
                         if products_data:
                             for product in products_data:
-                                # Usar el texto completo o construir nombre del producto
+                                # Priorizar nombre y marca para búsquedas más efectivas
+                                search_terms = []
+                                
+                                # Agregar nombre del producto
                                 if product.get('name'):
-                                    product_names.append(product['name'])
-                                elif product.get('brand') and product.get('text'):
-                                    # Usar marca + texto si está disponible
-                                    product_names.append(f"{product['brand']} {product['text'][:50]}")
-                                else:
-                                    # Usar el texto completo como fallback
+                                    search_terms.append(product['name'])
+                                
+                                # Agregar marca si es diferente del nombre
+                                if product.get('brand') and product.get('brand') != product.get('name'):
+                                    search_terms.append(product['brand'])
+                                
+                                # Agregar categoría para contexto
+                                if product.get('category'):
+                                    search_terms.append(product['category'])
+                                
+                                # Combinar términos o usar texto como fallback
+                                if search_terms:
+                                    product_names.append(' '.join(search_terms))
+                                elif product.get('text'):
                                     product_names.append(product.get('text', '')[:100])
+                                else:
+                                    continue  # Saltar productos sin información útil
                                 
                                 # Agregar precio si está disponible
                                 if product.get('price'):
                                     detected_prices.append(product['price'])
                                 else:
                                     detected_prices.append(None)
+                                
+                                print(f"🔍 Término de búsqueda preparado: {product_names[-1][:50]}...")
                         else:
                             # Fallback: construir términos clave desde el análisis consolidado
                             print("ℹ️ Fallback: construyendo términos de búsqueda desde el análisis consolidado")
@@ -652,48 +694,47 @@ async def analyze_with_mistral_ocr(image_url, store_name):
                             search_formatted = format_enhanced_search_results(search_results, store_name)
                             print(f"✅ Búsqueda completada: {len(search_results['products_found'])} productos encontrados")
                             
-                            # Generar comparación de precios entre imagen y base de datos
+                            # Solo usar análisis consolidado y búsqueda - la comparación se hace en la tabla
                             try:
-                                price_comparison = create_price_comparison(search_results['products_found'], consolidated_analysis, products_data)
-                                print("✅ Comparación de precios generada")
+                                print("✅ Datos estructurados preparados para tabla")
                                 
-                                # Combinar análisis consolidado, búsqueda y comparación de precios
-                                final_response = f"{consolidated_analysis}\n\n{search_formatted}\n\n{price_comparison}"
-                                return final_response
-                            except Exception as comparison_error:
-                                print(f"⚠️ Error generando comparación de precios: {comparison_error}")
-                                # Fallback: devolver sin comparación de precios
+                                # Combinar análisis consolidado y búsqueda (sin comparación de texto)
                                 final_response = f"{consolidated_analysis}\n\n{search_formatted}"
-                                return final_response
+                                # Retornar tanto el texto como los search_results para la tabla PNG
+                                return {"text": final_response, "search_results": search_results}
+                            except Exception as response_error:
+                                print(f"⚠️ Error preparando respuesta: {response_error}")
+                                # Fallback: devolver análisis básico
+                                return {"text": consolidated_analysis, "search_results": search_results}
                         else:
                             print("ℹ️ No se encontraron productos en BigQuery")
                             # Agregar mensaje informativo sobre la búsqueda
                             search_info = f"\n\n🔍 **BÚSQUEDA EN BASE DE DATOS - {store_name}**\n\n❌ No se encontraron productos coincidentes en la base de datos.\n💡 Los productos pueden no estar registrados en esta sucursal o tener nombres diferentes."
-                            return f"{consolidated_analysis}{search_info}"
+                            return {"text": f"{consolidated_analysis}{search_info}", "search_results": search_results}
                     else:
                         print("ℹ️ BigQuery no disponible")
-                        return consolidated_analysis
+                        return {"text": consolidated_analysis, "search_results": {}}
                         
                 except Exception as search_error:
                     print(f"⚠️ Error en búsqueda BigQuery: {search_error}")
                     # Devolver análisis consolidado sin búsqueda
-                    return consolidated_analysis
+                    return {"text": consolidated_analysis, "search_results": {}}
                 
             else:
                 print("❌ Error en consolidación, devolviendo análisis individual")
                 # Fallback: devolver el mejor análisis individual
                 if gpt4o_result and not isinstance(gpt4o_result, Exception):
-                    return f":robot_face: **ANÁLISIS GPT-4o VISION - {store_name}**\n\n{gpt4o_result}"
+                    return {"text": f":robot_face: **ANÁLISIS GPT-4o VISION - {store_name}**\n\n{gpt4o_result}", "search_results": {}}
                 elif gemini_result and not isinstance(gemini_result, Exception):
-                    return f":robot_face: **ANÁLISIS GEMINI 2.0 FLASH - {store_name}**\n\n{gemini_result}"
+                    return {"text": f":robot_face: **ANÁLISIS GEMINI 2.0 FLASH - {store_name}**\n\n{gemini_result}", "search_results": {}}
                 elif mistral_result and not isinstance(mistral_result, Exception):
-                    return f":robot_face: **ANÁLISIS MISTRAL - {store_name}**\n\n{mistral_result}"
+                    return {"text": f":robot_face: **ANÁLISIS MISTRAL - {store_name}**\n\n{mistral_result}", "search_results": {}}
         
-        return "❌ Error: No se pudo completar ningún análisis de visión"
+        return {"text": "❌ Error: No se pudo completar ningún análisis de visión", "search_results": {}}
         
     except Exception as e:
         print(f"❌ Error en sistema de verificación triple: {e}")
-        return f"❌ Error en análisis: {str(e)}"
+        return {"text": f"❌ Error en análisis: {str(e)}", "search_results": {}}
 
 def format_response_text(text):
     """Mejorar formato del texto para Slack"""
@@ -836,30 +877,102 @@ def send_slack_message(channel, text, thread_ts=None):
         print(f"❌ Error enviando mensaje a Slack: {e}")
         return None
 
+# Inicializar monitor global
+monitor = get_monitor()
+
 @app.route("/slack/events", methods=["POST"])
 def slack_events():
     """Endpoint principal para eventos de Slack"""
+    request_start_time = time.time()
+    request_id = str(uuid.uuid4())[:8]
+    
     try:
+        print("🔄 PETICIÓN RECIBIDA EN /slack/events")
+        print(f"📋 Headers: {dict(request.headers)}")
+        print(f"📦 Content-Type: {request.content_type}")
+        print(f"📏 Content-Length: {request.content_length}")
+        
+        # Registrar request en el monitor
+        monitor.log_request({
+            'method': request.method,
+            'path': request.path,
+            'content_length': request.content_length or 0,
+            'user_agent': request.headers.get('User-Agent', ''),
+            'remote_addr': request.remote_addr,
+            'request_id': request_id
+        })
+        
         # Verificar firma de Slack
         timestamp = request.headers.get("X-Slack-Request-Timestamp", "")
         signature = request.headers.get("X-Slack-Signature", "")
         
-        data = request.json
+        print(f"🕐 Timestamp: {timestamp}")
+        print(f"🔐 Signature: {signature}")
+        
+        # Intentar obtener datos JSON
+        try:
+            data = request.json
+            print(f"📄 JSON Data: {data}")
+        except Exception as json_err:
+            print(f"❌ Error parseando JSON: {json_err}")
+            print(f"📄 Raw Data: {request.get_data()}")
+            
+            # Registrar error en el monitor
+            monitor.log_error({
+                'type': 'JSON_PARSE_ERROR',
+                'message': str(json_err),
+                'request_id': request_id,
+                'traceback': traceback.format_exc()
+            })
+            
+            return jsonify({"error": "Invalid JSON"}), 400
+        
         if "challenge" not in data:
-            if not signature_verifier.is_valid_request(
-                body=request.get_data(),
-                headers={
-                    "X-Slack-Request-Timestamp": timestamp,
-                    "X-Slack-Signature": signature
-                }
-            ):
-                print("❌ Firma de Slack inválida")
-                return jsonify({"error": "Invalid signature"}), 403
+            print("🔍 Verificando firma de Slack...")
+            try:
+                is_valid = signature_verifier.is_valid_request(
+                    body=request.get_data(),
+                    headers={
+                        "X-Slack-Request-Timestamp": timestamp,
+                        "X-Slack-Signature": signature
+                    }
+                )
+                print(f"✅ Resultado verificación firma: {is_valid}")
+                
+                if not is_valid:
+                    print("❌ Firma de Slack inválida")
+                    
+                    # Registrar error de firma en el monitor
+                    monitor.log_error({
+                        'type': 'INVALID_SIGNATURE',
+                        'message': 'Slack signature validation failed',
+                        'request_id': request_id,
+                        'traceback': ''
+                    })
+                    
+                    return jsonify({"error": "Invalid signature"}), 403
+            except Exception as sig_err:
+                print(f"❌ Error verificando firma: {sig_err}")
+                
+                # Registrar error de verificación en el monitor
+                monitor.log_error({
+                    'type': 'SIGNATURE_VERIFICATION_ERROR',
+                    'message': str(sig_err),
+                    'request_id': request_id,
+                    'traceback': traceback.format_exc()
+                })
+                
+                return jsonify({"error": "Signature verification failed"}), 403
         
         # Manejar challenge de verificación
         if "challenge" in data:
             challenge_value = data["challenge"]
             print("✅ Challenge de Slack recibido")
+            
+            # Registrar éxito en el monitor
+            response_time = (time.time() - request_start_time) * 1000  # en ms
+            monitor.log_success(response_time)
+            
             return challenge_value, 200, {'Content-Type': 'text/plain'}
         
         # Procesar eventos
@@ -870,13 +983,33 @@ def slack_events():
             print(f"👤 Usuario: {event.get('user')}")
             print(f"📢 Canal: {event.get('channel')}")
             
+            # Registrar información del evento en el monitor
+            monitor.log_request({
+                'event_type': event.get('type'),
+                'channel': event.get('channel'),
+                'user': event.get('user'),
+                'request_id': request_id
+            })
+            
             # Ignorar mensajes del bot
             if event.get("bot_id"):
                 print("🤖 Ignorando mensaje del bot")
+                
+                # Registrar éxito en el monitor
+                response_time = (time.time() - request_start_time) * 1000
+                monitor.log_success(response_time)
+                
                 return jsonify({"status": "ok"})
             
             # Procesar mensaje
             if event["type"] == "message":
+                # Verificar que el evento tenga usuario (algunos eventos del sistema no lo tienen)
+                if "user" not in event:
+                    print(f"⚠️ [{request_id}] Evento de mensaje sin usuario, ignorando")
+                    response_time = (time.time() - request_start_time) * 1000
+                    monitor.log_success(response_time)
+                    return jsonify({"status": "ok"})
+                
                 user_id = event["user"]
                 channel = event["channel"]
                 message_text = event.get("text", "")
@@ -896,42 +1029,73 @@ def slack_events():
                 # Añadir reacción de ojitos para confirmar recepción
                 try:
                     add_reaction_eyes(channel, message_ts)
+                    print(f"👀 [{request_id}] Reacción de ojitos añadida")
                 except Exception as react_err:
-                    print(f"⚠️ No se pudo añadir reacción ojitos: {react_err}")
+                    print(f"⚠️ [{request_id}] No se pudo añadir reacción ojitos: {react_err}")
+                    print(f"🔍 Traceback reacción: {traceback.format_exc()}")
                 
                 if SAFE_LOGGING:
-                    print("💬 Mensaje recibido (contenido oculto)")
+                    print(f"💬 [{request_id}] Mensaje recibido (contenido oculto por seguridad)")
                 else:
-                    print(f"💬 Mensaje: '{_redact_text(message_text, 120)}'")
+                    print(f"💬 [{request_id}] Mensaje: '{_redact_text(message_text, 120)}'")
                 
                 # Procesar imágenes si existen
                 images_data = []
                 if "files" in event:
-                    for file_info in event["files"]:
-                        if file_info["mimetype"].startswith("image/"):
-                            print(f"📎 Imagen detectada: {file_info['name']}")
-                            image_base64 = download_slack_image(file_info)
-                            if image_base64:
-                                images_data.append({
-                                    'name': file_info['name'],
-                                    'data': f"data:image/jpeg;base64,{image_base64}",
-                                    'url': file_info.get('url_private', '')
-                                })
+                    print(f"📎 [{request_id}] Procesando {len(event['files'])} archivos")
+                    for i, file_info in enumerate(event["files"]):
+                        try:
+                            if file_info.get("mimetype", "").startswith("image/"):
+                                print(f"📷 [{request_id}] Imagen {i+1}: {file_info.get('name', 'unnamed')}")
+                                image_base64 = download_slack_image(file_info)
+                                if image_base64:
+                                    images_data.append({
+                                        'name': file_info.get('name', f'image_{i+1}'),
+                                        'data': f"data:image/jpeg;base64,{image_base64}",
+                                        'url': file_info.get('url_private', '')
+                                    })
+                                    print(f"✅ [{request_id}] Imagen {i+1} procesada exitosamente")
+                                else:
+                                    print(f"❌ [{request_id}] Error descargando imagen {i+1}")
+                            else:
+                                print(f"⚠️ [{request_id}] Archivo {i+1} no es imagen: {file_info.get('mimetype', 'unknown')}")
+                        except Exception as file_err:
+                            print(f"❌ [{request_id}] Error procesando archivo {i+1}: {file_err}")
+                            print(f"🔍 Traceback archivo: {traceback.format_exc()}")
                 
                 # Función asíncrona para procesar el mensaje
                 async def process_message():
                     try:
+                        print(f"🔄 [{request_id}] Iniciando procesamiento asíncrono del mensaje")
+                        
                         if images_data:
                             # Procesar imagen con el sistema de verificación triple
-                            print(f"🖼️ Procesando {len(images_data)} imagen(es) con sistema consolidado")
+                            print(f"🖼️ [{request_id}] Procesando {len(images_data)} imagen(es) con sistema consolidado")
                             
                             # Detectar posibles tiendas mencionadas en el texto
                             def detect_store_candidates(text):
                                 t = (text or "").lower()
                                 candidates = []
                                 numbers = []
-                                for m in re.findall(r"(?:#\s*(\d+)|tienda\s*(\d+)|sucursal\s*(\d+))", t):
-                                    numbers.extend([n for n in m if n])
+                                
+                                # Buscar números de tienda con diferentes patrones
+                                patterns = [
+                                    r"(?:#\s*(\d+))",           # #102
+                                    r"(?:tienda\s*(\d+))",      # tienda 102
+                                    r"(?:sucursal\s*(\d+))",    # sucursal 102
+                                    r"(?:store\s*(\d+))",       # store 102
+                                    r"(?:no\.?\s*(\d+))",       # no. 102 o no 102
+                                    r"(?:número\s*(\d+))",      # número 102
+                                    r"(?:num\s*(\d+))"          # num 102
+                                ]
+                                
+                                for pattern in patterns:
+                                    for m in re.findall(pattern, t):
+                                        if m and m not in numbers:
+                                            numbers.append(m)
+                                
+                                print(f"🔍 Números de tienda detectados en '{text}': {numbers}")
+                                
                                 def add(base):
                                     if numbers:
                                         for n in numbers:
@@ -941,19 +1105,29 @@ def slack_events():
                                     else:
                                         if base not in candidates:
                                             candidates.append(base)
+                                
+                                # Detectar tipo de tienda
                                 if "neto" in t:
                                     add("SUCURSAL NETO")
-                                if "walmart" in t:
+                                elif "walmart" in t:
                                     add("WALMART")
-                                if "soriana" in t:
+                                elif "soriana" in t:
                                     add("SORIANA")
-                                if "oxxo" in t:
+                                elif "oxxo" in t:
                                     add("OXXO")
+                                else:
+                                    # Si no se detecta tipo específico pero hay números, usar NETO por defecto
+                                    if numbers:
+                                        add("SUCURSAL NETO")
+                                
+                                # Solo usar fallback si no se detectó nada
                                 if not candidates:
-                                    candidates.append("SUCURSAL NETO #100")
+                                    candidates.append("SUCURSAL NETO #102")
+                                
                                 return candidates
                             
                             store_candidates = detect_store_candidates(message_text)
+                            print(f"🏪 [{request_id}] Tiendas candidatas detectadas: {store_candidates}")
                             
                             # Helper para asignar tienda por foto cuando hay múltiples
                             def store_for_index(i, total, candidates):
@@ -969,41 +1143,103 @@ def slack_events():
                             failures = 0
                             store_success = {s: 0 for s in store_candidates}
                             store_fail = {s: 0 for s in store_candidates}
+                            
+                            print(f"📊 [{request_id}] Iniciando análisis de {total} imágenes")
+                            
                             for idx, img in enumerate(images_data, start=1):
                                 try:
                                     image_url = img.get('url') or img.get('data')
                                     img_name = img.get('name', f'Imagen {idx}')
-                                    print(f"🔄 Analizando foto {idx}/{total}: {img_name}")
+                                    print(f"🔄 [{request_id}] Analizando foto {idx}/{total}: {img_name}")
                                     store_name = store_for_index(idx, total, store_candidates)
-                                    consolidated_response = await analyze_with_mistral_ocr(image_url, store_name)
+                                    print(f"🏪 [{request_id}] Tienda asignada para imagen {idx}: {store_name}")
+                                    
+                                    # Usar el nuevo sistema de análisis completo
+                                    print(f"🤖 [{request_id}] Llamando a analyze_with_mistral_ocr para imagen {idx}")
+                                    image_url = img.get('url') or img.get('data')
+                                    analysis_result = await analyze_with_mistral_ocr(image_url, store_name)
+                                    
+                                    # Extraer texto y search_results del resultado estructurado
+                                    if isinstance(analysis_result, dict):
+                                        consolidated_response = analysis_result.get("text", "")
+                                        search_results = analysis_result.get("search_results", {})
+                                    else:
+                                        # Fallback para compatibilidad con respuestas de texto simple
+                                        consolidated_response = analysis_result
+                                        search_results = {}
                                     
                                     if consolidated_response:
+                                        print(f"✅ [{request_id}] Análisis exitoso para imagen {idx}")
+                                        print(f"📄 [{request_id}] Respuesta (primeros 200 chars): {consolidated_response[:200]}...")
+                                        
+                                        # El análisis consolidado se usa solo internamente, no se envía por Slack
+                                        print(f"📝 [{request_id}] Análisis completado internamente para imagen {idx}")
+                                        print(f"📄 [{request_id}] Análisis interno guardado (no se envía por Slack)")
+                                        
+                                        # Enviar confirmación básica por Slack
                                         link_url = img.get("url")
                                         link_line = f"• 🔗 Enlace: {link_url}" if link_url else "• 🔗 Enlace: N/A"
                                         header = f"📸 *Foto {idx}/{total} — {img_name}*\n• 🏪 Tienda: {store_name}\n{link_line}\n\n"
-                                        print(f"📤 Enviando respuesta {idx}/{total} ({len(consolidated_response)} caracteres)...")
-                                        send_ok = send_slack_message(channel, header + consolidated_response)
+                                        simple_message = "✅ Imagen analizada correctamente"
+                                        send_ok = send_slack_message(channel, header + simple_message)
                                         if send_ok:
-                                            print("✅ Respuesta enviada exitosamente")
-                                            successes += 1
-                                            store_success[store_name] = store_success.get(store_name, 0) + 1
+                                            print(f"✅ [{request_id}] Mensaje de texto enviado exitosamente para imagen {idx}")
                                         else:
-                                            print("❌ Error enviando respuesta")
+                                            print(f"❌ [{request_id}] Error enviando mensaje de texto para imagen {idx}")
+                                        
+                                        # Generar y enviar tabla PNG con los resultados
+                                        try:
+                                            print(f"🖼️ [{request_id}] Generando tabla PNG para imagen {idx}")
+                                            # Pasar el analysis_result completo que contiene datos estructurados
+                                            analysis_data = analysis_result  # Usar el resultado completo, no solo el texto
+                                            # Usar los search_results reales obtenidos del análisis
+                                            image_urls = [image_url] if image_url else []  # Lista con la URL de la imagen actual
+                                            
+                                            table_sent, table_message = table_generator.generate_and_send_table(
+                                                channel=channel,
+                                                analysis_results=analysis_data,
+                                                search_results=search_results,  # Usar los resultados reales de BigQuery
+                                                image_urls=image_urls,
+                                                store_name=store_name
+                                            )
+                                            
+                                            if table_sent:
+                                                print(f"✅ [{request_id}] Tabla PNG enviada exitosamente para imagen {idx}: {table_message}")
+                                                successes += 1
+                                                store_success[store_name] = store_success.get(store_name, 0) + 1
+                                            else:
+                                                print(f"❌ [{request_id}] Error enviando tabla PNG para imagen {idx}: {table_message}")
+                                                failures += 1
+                                                store_fail[store_name] = store_fail.get(store_name, 0) + 1
+                                                
+                                        except Exception as table_err:
+                                            print(f"❌ [{request_id}] Error generando tabla PNG para imagen {idx}: {table_err}")
                                             failures += 1
                                             store_fail[store_name] = store_fail.get(store_name, 0) + 1
                                     else:
+                                        print(f"❌ [{request_id}] No se obtuvo respuesta del análisis para imagen {idx}")
                                         error_msg = f"❌ No pude analizar la foto {idx}/{total} ({img_name})."
                                         send_slack_message(channel, error_msg)
                                         failures += 1
                                         store_fail[store_name] = store_fail.get(store_name, 0) + 1
+                                        
                                 except Exception as per_image_err:
-                                    print(f"❌ Error procesando foto {idx}: {per_image_err}")
+                                    print(f"❌ [{request_id}] Error procesando imagen {idx}: {per_image_err}")
+                                    print(f"🔍 [{request_id}] Traceback imagen {idx}: {traceback.format_exc()}")
                                     error_msg = f"❌ Error procesando la foto {idx}/{total} ({img_name}): {str(per_image_err)}"
                                     send_slack_message(channel, error_msg)
                                     failures += 1
-                                    store_fail[store_name] = store_fail.get(store_name, 0) + 1
+                                    if store_candidates:
+                                        store_name = store_for_index(idx, total, store_candidates)
+                                        store_fail[store_name] = store_fail.get(store_name, 0) + 1
                             
                             # Resumen final y actualización de reacción
+                            print(f"📊 [{request_id}] Resumen final del procesamiento:")
+                            print(f"   ✅ Éxitos: {successes}")
+                            print(f"   ❌ Fallos: {failures}")
+                            print(f"   🏪 Éxitos por tienda: {store_success}")
+                            print(f"   🏪 Fallos por tienda: {store_fail}")
+                            
                             base_summary = f"📊 Resultado: {successes} foto(s) analizada(s) correctamente, {failures} con error."
                             if len(store_candidates) > 1:
                                 details = "\n".join([f"• {s}: {store_success.get(s, 0)} OK, {store_fail.get(s, 0)} error." for s in store_candidates])
@@ -1012,53 +1248,129 @@ def slack_events():
                                 s = store_candidates[0]
                                 summary = base_summary + f"\n\n🏪 Tienda: {s} — {store_success.get(s, 0)} OK, {store_fail.get(s, 0)} error."
                             send_slack_message(channel, summary)
+                            print(f"📤 [{request_id}] Resumen enviado a Slack")
+                            
                             try:
                                 if failures == 0 and successes > 0:
+                                    print(f"✅ [{request_id}] Estableciendo reacción de éxito")
                                     set_reaction_success(channel, message_ts)
                                 else:
+                                    print(f"❌ [{request_id}] Estableciendo reacción de error")
                                     set_reaction_error(channel, message_ts)
                             except Exception as err:
-                                print(f"⚠️ No se pudo actualizar reacción: {err}")
+                                print(f"⚠️ [{request_id}] No se pudo actualizar reacción: {err}")
+                                print(f"🔍 [{request_id}] Traceback reacción: {traceback.format_exc()}")
                         else:
                             # Sin imagen, respuesta contextual
+                            print(f"💬 [{request_id}] Procesando mensaje sin imágenes")
                             response = "¡Hola! 👀 Soy tu asistente de análisis de productos.\n\n📸 *Para ayudarte mejor, comparte una imagen de productos* y te daré un análisis detallado con:\n\n• 🔍 Identificación de productos y precios\n• 🏷️ Marcas y presentaciones\n• 💰 Comparación con base de datos\n• 📊 Diferencia de precios si aplica\n\nTambién puedo buscar productos detectados en tus imágenes en la base de datos de la sucursal para verificar precios y presentaciones."
-                            send_slack_message(channel, response)
+                            send_ok = send_slack_message(channel, response)
+                            print(f"📤 [{request_id}] Respuesta contextual enviada: {send_ok}")
                             try:
+                                print(f"✅ [{request_id}] Estableciendo reacción de éxito para mensaje sin imagen")
                                 set_reaction_success(channel, message_ts)
                             except Exception as err:
-                                print(f"⚠️ No se pudo actualizar reacción a éxito: {err}")
+                                print(f"⚠️ [{request_id}] No se pudo actualizar reacción a éxito: {err}")
+                                print(f"🔍 [{request_id}] Traceback reacción éxito: {traceback.format_exc()}")
                     
                     except Exception as e:
-                        print(f"❌ Error procesando mensaje: {e}")
+                        print(f"❌ [{request_id}] Error procesando mensaje: {e}")
+                        print(f"🔍 [{request_id}] Traceback procesamiento: {traceback.format_exc()}")
                         error_msg = f"❌ Lo siento, hubo un error procesando tu mensaje: {str(e)}"
-                        send_slack_message(channel, error_msg)
+                        try:
+                            send_slack_message(channel, error_msg)
+                            print(f"📤 [{request_id}] Mensaje de error enviado a Slack")
+                        except Exception as send_err:
+                            print(f"❌ [{request_id}] Error enviando mensaje de error: {send_err}")
+                            print(f"🔍 [{request_id}] Traceback envío error: {traceback.format_exc()}")
                     
                     finally:
                         # Remover el mensaje del conjunto de procesamiento
                         processing_messages.discard(message_id)
-                        print(f"🧹 Procesamiento completado para mensaje {message_id}")
+                        print(f"🧹 [{request_id}] Procesamiento completado para mensaje {message_id}")
+                        print(f"📊 [{request_id}] Mensajes en procesamiento restantes: {len(processing_messages)}")
                 
                 # Ejecutar de forma asíncrona
                 try:
+                    print(f"🚀 [{request_id}] Iniciando hilo asíncrono para procesamiento")
                     def run_async_task():
-                        asyncio.run(process_message())
+                        try:
+                            print(f"🔄 [{request_id}] Ejecutando asyncio.run(process_message())")
+                            asyncio.run(process_message())
+                            print(f"✅ [{request_id}] Procesamiento asíncrono completado exitosamente")
+                        except Exception as async_err:
+                            print(f"❌ [{request_id}] Error en run_async_task: {async_err}")
+                            print(f"🔍 [{request_id}] Traceback async_task: {traceback.format_exc()}")
                     
                     thread = threading.Thread(target=run_async_task)
                     thread.daemon = True
                     thread.start()
+                    print(f"🧵 [{request_id}] Hilo asíncrono iniciado exitosamente")
                     
-                    return jsonify({"status": "ok"})
+                    print(f"✅ [{request_id}] Retornando respuesta OK inmediata")
+                    
+                    # Registrar éxito en el monitor
+                    response_time = (time.time() - request_start_time) * 1000
+                    monitor.log_success(response_time)
+                    
+                    return jsonify({"status": "ok", "request_id": request_id})
                     
                 except Exception as e:
                     processing_messages.discard(message_id)
-                    print(f"❌ Error ejecutando proceso asíncrono: {e}")
-                    return jsonify({"error": str(e)}), 500
+                    print(f"❌ [{request_id}] Error ejecutando proceso asíncrono: {e}")
+                    print(f"🔍 [{request_id}] Traceback proceso asíncrono: {traceback.format_exc()}")
+                    
+                    # Registrar error en el monitor
+                    monitor.log_error({
+                        'type': 'ASYNC_PROCESS_ERROR',
+                        'message': str(e),
+                        'request_id': request_id,
+                        'traceback': traceback.format_exc()
+                    })
+                    
+                    return jsonify({"error": str(e), "request_id": request_id}), 500
         
-        return jsonify({"status": "ok"})
+        # Registrar éxito para eventos no procesados
+        response_time = (time.time() - request_start_time) * 1000
+        monitor.log_success(response_time)
+        
+        return jsonify({"status": "ok", "message": "Event processed successfully"})
         
     except Exception as e:
-        print(f"❌ Error en slack_events: {e}")
-        return jsonify({"error": str(e)}), 500
+        print(f"❌ [{request_id if 'request_id' in locals() else 'UNKNOWN'}] Error crítico en slack_events: {e}")
+        print(f"🔍 [{request_id if 'request_id' in locals() else 'UNKNOWN'}] Traceback crítico: {traceback.format_exc()}")
+        print(f"📊 [{request_id if 'request_id' in locals() else 'UNKNOWN'}] Estado del sistema:")
+        print(f"   - Request method: {request.method}")
+        print(f"   - Content type: {request.content_type}")
+        print(f"   - Content length: {request.content_length}")
+        print(f"   - Remote addr: {request.remote_addr}")
+        print(f"   - User agent: {request.headers.get('User-Agent', 'N/A')}")
+        
+        # Registrar error crítico en el monitor
+        try:
+            if 'monitor' in locals():
+                monitor.log_error({
+                    'type': 'CRITICAL_ERROR',
+                    'message': str(e),
+                    'request_id': request_id if 'request_id' in locals() else 'UNKNOWN',
+                    'traceback': traceback.format_exc()
+                })
+        except Exception as monitor_err:
+            print(f"⚠️ Error registrando en monitor: {monitor_err}")
+        
+        # Intentar limpiar el estado si es posible
+        try:
+            if 'message_id' in locals() and message_id:
+                processing_messages.discard(message_id)
+                print(f"🧹 [{request_id if 'request_id' in locals() else 'UNKNOWN'}] Limpieza de estado completada")
+        except Exception as cleanup_err:
+            print(f"⚠️ [{request_id if 'request_id' in locals() else 'UNKNOWN'}] Error en limpieza: {cleanup_err}")
+        
+        return jsonify({
+            "error": str(e), 
+            "request_id": request_id if 'request_id' in locals() else None,
+            "timestamp": datetime.now().isoformat()
+        }), 500
 
 @app.route("/health", methods=["GET"])
 def health_check():
@@ -1142,12 +1454,30 @@ def home():
         "timestamp": time.time()
     })
 
+# Integrar endpoint de diagnóstico
+app = create_diagnostic_endpoint(
+    app, processing_messages, signature_verifier, bq_client,
+    GEMINI_ENABLED, MISTRAL_ENABLED, OPENAI_ENABLED,
+    SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET
+)
+
+# Integrar endpoints de monitoreo
+print("🔧 Integrando endpoints de monitoreo...")
+app = create_monitoring_endpoints(app, monitor)
+print("✅ Endpoints de monitoreo integrados")
+
 if __name__ == "__main__":
     print("\n🎯 Configuración del servidor:")
-    print("   • Puerto: 3000")
+    print("   • Puerto interno: 3000")
+    print("   • Puerto externo: 3005")
     print("   • Host: 0.0.0.0 (accesible externamente)")
     print("   • Endpoint Slack: /slack/events")
     print("   • Salud: /health")
+    print("   • Diagnóstico: /diagnostic")
+    print("   • Prueba Slack: /diagnostic/test-slack")
+    print("   • Monitoreo: /monitoring/metrics")
+    print("   • Dashboard: /monitoring/dashboard")
+    print("   • Estado Monitor: /monitoring/health")
 
     print("\n📱 Funcionalidades activas:")
     print("   • ✅ Verificación de firma Slack")
@@ -1159,6 +1489,9 @@ if __name__ == "__main__":
     print(f"   • {'✅' if bq_client else '⚠️'} Integración con BigQuery")
     print("   • ✅ Contexto de usuarios")
     print("   • ✅ División automática de mensajes largos")
+    print("   • ✅ Logging detallado y manejo de errores avanzado")
+    print("   • ✅ Monitoreo en tiempo real de requests")
+    print("   • ✅ Dashboard de métricas y estadísticas")
 
     print("\n🚀 Iniciando servidor...")
     app.run(host="0.0.0.0", port=3000, debug=False, threaded=True)

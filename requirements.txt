@@ -15,6 +15,12 @@ pytesseract==0.3.10
 Pillow==10.1.0
 numpy==1.26.4
 
+# HTML to PNG conversion
+playwright==1.55.0
+pdfkit==1.0.0
+weasyprint==62.3
+imgkit==1.2.3
+
 # AI/ML APIs
 google-generativeai==0.8.3
 mistralai==1.2.0

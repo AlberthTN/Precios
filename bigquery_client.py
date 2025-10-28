@@ -121,6 +121,12 @@ class BigQueryClient:
         try:
             logger.info(f"Executing BigQuery query: {query[:200]}...")
             
+            # 🖨️ IMPRIMIR QUERY COMPLETA
+            print(f"\n🔍 EJECUTANDO QUERY BIGQUERY:")
+            print("-" * 50)
+            print(query)
+            print("-" * 50)
+            
             # Execute the query
             query_job = self.client.query(query)
             results = query_job.result()
@@ -133,11 +139,22 @@ class BigQueryClient:
                     row_dict[key] = value
                 rows.append(row_dict)
             
+            # 🖨️ IMPRIMIR RESULTADOS CRUDOS
+            print(f"\n📊 RESULTADOS CRUDOS DE BIGQUERY:")
+            print(f"📦 Total filas: {len(rows)}")
+            if rows:
+                print(f"🏷️ Campos disponibles: {list(rows[0].keys())}")
+                print(f"📋 Primer resultado:")
+                for key, value in rows[0].items():
+                    print(f"   {key}: {value}")
+            print("-" * 50 + "\n")
+            
             logger.info(f"Query executed successfully. Returned {len(rows)} rows")
             return rows
             
         except Exception as e:
             logger.error(f"Error executing BigQuery query: {e}")
+            print(f"❌ ERROR EN BIGQUERY: {e}")
             return []
 
     def test_connection(self) -> bool:

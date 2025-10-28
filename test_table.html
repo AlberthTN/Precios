@@ -1,0 +1,299 @@
+
+        <!DOCTYPE html>
+        <html lang="es">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Análisis de Productos - Tienda de Prueba</title>
+            
+        <style>
+            * {
+                margin: 0;
+                padding: 0;
+                box-sizing: border-box;
+            }
+            
+            body {
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                padding: 20px;
+                min-height: 100vh;
+            }
+            
+            .container {
+                background: white;
+                border-radius: 15px;
+                box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+                overflow: hidden;
+                max-width: 1400px;
+                margin: 0 auto;
+            }
+            
+            .header {
+                background: linear-gradient(135deg, #2c3e50 0%, #3498db 100%);
+                color: white;
+                padding: 25px;
+                text-align: center;
+            }
+            
+            .header h1 {
+                font-size: 28px;
+                margin-bottom: 10px;
+                font-weight: 600;
+            }
+            
+            .header .subtitle {
+                font-size: 16px;
+                opacity: 0.9;
+                margin-bottom: 5px;
+            }
+            
+            .header .timestamp {
+                font-size: 14px;
+                opacity: 0.7;
+            }
+            
+            .summary-cards {
+                display: flex;
+                padding: 20px;
+                gap: 15px;
+                background: #f8f9fa;
+                border-bottom: 1px solid #e9ecef;
+            }
+            
+            .summary-card {
+                flex: 1;
+                background: white;
+                padding: 20px;
+                border-radius: 10px;
+                text-align: center;
+                box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+            }
+            
+            .summary-card .number {
+                font-size: 32px;
+                font-weight: bold;
+                color: #2c3e50;
+                margin-bottom: 5px;
+            }
+            
+            .summary-card .label {
+                font-size: 14px;
+                color: #7f8c8d;
+                text-transform: uppercase;
+                letter-spacing: 1px;
+            }
+            
+            .summary-card.success .number { color: #27ae60; }
+            .summary-card.warning .number { color: #f39c12; }
+            .summary-card.error .number { color: #e74c3c; }
+            
+            .table-container {
+                padding: 0;
+                overflow-x: auto;
+            }
+            
+            table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 14px;
+            }
+            
+            th {
+                background: linear-gradient(135deg, #34495e 0%, #2c3e50 100%);
+                color: white;
+                padding: 15px 12px;
+                text-align: left;
+                font-weight: 600;
+                font-size: 13px;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+            }
+            
+            td {
+                padding: 15px 12px;
+                border-bottom: 1px solid #e9ecef;
+                vertical-align: top;
+            }
+            
+            tr:nth-child(even) {
+                background-color: #f8f9fa;
+            }
+            
+            tr:hover {
+                background-color: #e3f2fd;
+                transition: background-color 0.3s ease;
+            }
+            
+            .product-name {
+                font-weight: 600;
+                color: #2c3e50;
+                font-size: 15px;
+            }
+            
+            .price {
+                font-weight: bold;
+                font-size: 16px;
+            }
+            
+            .price.found { color: #27ae60; }
+            .price.not-found { color: #95a5a6; }
+            .price.difference-positive { color: #e74c3c; }
+            .price.difference-negative { color: #27ae60; }
+            
+            .status-badge {
+                padding: 6px 12px;
+                border-radius: 20px;
+                font-size: 12px;
+                font-weight: 600;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+            }
+            
+            .status-found {
+                background: #d4edda;
+                color: #155724;
+            }
+            
+            .status-not-found {
+                background: #f8d7da;
+                color: #721c24;
+            }
+            
+            .status-partial {
+                background: #fff3cd;
+                color: #856404;
+            }
+            
+            .image-link {
+                color: #3498db;
+                text-decoration: none;
+                font-weight: 500;
+                padding: 5px 10px;
+                border: 1px solid #3498db;
+                border-radius: 5px;
+                font-size: 12px;
+                transition: all 0.3s ease;
+            }
+            
+            .image-link:hover {
+                background: #3498db;
+                color: white;
+            }
+            
+            .no-data {
+                text-align: center;
+                padding: 40px;
+                color: #7f8c8d;
+                font-style: italic;
+            }
+            
+            .footer {
+                background: #f8f9fa;
+                padding: 15px 25px;
+                text-align: center;
+                color: #7f8c8d;
+                font-size: 12px;
+                border-top: 1px solid #e9ecef;
+            }
+            
+            @media (max-width: 768px) {
+                .summary-cards {
+                    flex-direction: column;
+                }
+                
+                table {
+                    font-size: 12px;
+                }
+                
+                th, td {
+                    padding: 10px 8px;
+                }
+            }
+        </style>
+        
+        </head>
+        <body>
+            <div class="container">
+                
+        <div class="header">
+            <h1>🏷️ Análisis de Productos</h1>
+            <div class="subtitle">🏪 Tienda de Prueba</div>
+            <div class="timestamp">📅 28/10/2025 08:33:12</div>
+        </div>
+        
+                
+        <div class="summary-cards">
+            <div class="summary-card">
+                <div class="number">3</div>
+                <div class="label">Total Productos</div>
+            </div>
+            <div class="summary-card success">
+                <div class="number">0</div>
+                <div class="label">Encontrados en BD</div>
+            </div>
+            <div class="summary-card warning">
+                <div class="number">3</div>
+                <div class="label">Solo en Imagen</div>
+            </div>
+            <div class="summary-card error">
+                <div class="number">0</div>
+                <div class="label">No Detectados</div>
+            </div>
+        </div>
+        
+                
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Producto</th>
+                        <th>Precio Imagen</th>
+                        <th>Precio BD</th>
+                        <th>Diferencia</th>
+                        <th>Estado</th>
+                        <th>Imagen</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    
+            <tr>
+                <td><div class="product-name">Coca Cola 2L</div></td>
+                <td><span class="price found">No detectado</span></td>
+                <td><span class="price not-found">No encontrado</span></td>
+                <td><span class="price not-found">N/A</span></td>
+                <td><span class="status-badge status-partial">Parcial</span></td>
+                <td><a href="https://files.slack.com/files-pri/T123456/F123456/test_image.jpg" class="image-link" target="_blank">Ver Imagen</a></td>
+            </tr>
+            
+            <tr>
+                <td><div class="product-name">Pan Integral</div></td>
+                <td><span class="price found">No detectado</span></td>
+                <td><span class="price not-found">No encontrado</span></td>
+                <td><span class="price not-found">N/A</span></td>
+                <td><span class="status-badge status-partial">Parcial</span></td>
+                <td><span style="color: #bdc3c7;">No disponible</span></td>
+            </tr>
+            
+            <tr>
+                <td><div class="product-name">Leche Entera 1L</div></td>
+                <td><span class="price found">No detectado</span></td>
+                <td><span class="price not-found">No encontrado</span></td>
+                <td><span class="price not-found">N/A</span></td>
+                <td><span class="status-badge status-partial">Parcial</span></td>
+                <td><span style="color: #bdc3c7;">No disponible</span></td>
+            </tr>
+            
+                </tbody>
+            </table>
+        </div>
+        
+                
+        <div class="footer">
+            🤖 Generado automáticamente por el Agente Analizador de Precios Neto
+        </div>
+        
+            </div>
+        </body>
+        </html>
+        
